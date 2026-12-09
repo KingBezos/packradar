@@ -20,6 +20,7 @@ import {
   dropVotes,
   machines,
   newsPosts,
+  notifications,
   releases,
   reputationEvents,
   settings,
@@ -680,8 +681,23 @@ export async function seedIfEmpty(db: DB) {
         stockReports?: Record<string, unknown>[];
         comments?: Record<string, unknown>[];
         dropVotes?: Record<string, unknown>[];
+        notifications?: Record<string, unknown>[];
         referralLedger?: Record<string, unknown>;
       };
+      if (Array.isArray(comm.notifications)) {
+        for (const row of comm.notifications) {
+          try {
+            await db
+              .insert(notifications)
+              .values({
+                ...(row as typeof notifications.$inferInsert),
+                createdAt: row.createdAt ? new Date(String(row.createdAt)) : new Date(),
+                readAt: row.readAt ? new Date(String(row.readAt)) : null,
+              })
+              .onConflictDoNothing();
+          } catch {}
+        }
+      }
       if (comm.referralLedger && typeof comm.referralLedger === "object") {
         try {
           await db

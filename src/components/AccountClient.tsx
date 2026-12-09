@@ -24,7 +24,23 @@ const KIND: Record<string, string> = {
   news: "News",
 };
 
-export function AlertsManager({ subs, plan, maxAlerts, maxLead, homeZip }: { subs: SubView[]; plan: string; maxAlerts: number; maxLead: number; homeZip: string | null }) {
+export function AlertsManager({
+  subs,
+  plan,
+  maxAlerts,
+  maxLead,
+  homeZip,
+  dailySent = 0,
+  maxDailyDeliveries = 10,
+}: {
+  subs: SubView[];
+  plan: string;
+  maxAlerts: number;
+  maxLead: number;
+  homeZip: string | null;
+  dailySent?: number;
+  maxDailyDeliveries?: number;
+}) {
   const router = useRouter();
   const [msg, setMsg] = useState<string | null>(null);
   const [zip, setZip] = useState(homeZip ?? "");
@@ -109,7 +125,11 @@ export function AlertsManager({ subs, plan, maxAlerts, maxLead, homeZip }: { sub
           </div>
         </div>
         <p className="mt-3 text-xs text-muted">
-          Active alerts: <b className="text-white">{subs.filter((s) => s.active).length}/{maxAlerts}</b> · up to {maxLead} min lead time before each drop.
+          Active alerts: <b className="text-white">{subs.filter((s) => s.active).length}/{maxAlerts}</b> · Daily reminder cap:{" "}
+          <b className={dailySent >= maxDailyDeliveries ? "text-amber-300" : "text-volt"}>
+            {Math.min(dailySent, maxDailyDeliveries)}/{maxDailyDeliveries} sent in last 24h
+          </b>{" "}
+          (max {maxDailyDeliveries} reminders/day across all categories combined) · up to {maxLead} min lead time.
         </p>
       </div>
 

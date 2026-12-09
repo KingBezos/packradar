@@ -89,7 +89,7 @@ async function addSubscriptionIfMissing(
       keyword: opts.keyword ?? null,
       leadMinutes: opts.leadMinutes ?? 10,
       channels: ["email", "push"],
-      maxPerDay: 8,
+      maxPerDay: 4,
       active: true,
     })
     .returning();

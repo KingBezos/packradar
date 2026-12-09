@@ -1,12 +1,22 @@
-/** Launch configuration: 10 alerts for free users (will increase for paid tiers later). */
+/** Global anti-flood cap: each user receives at most 10 alert reminders per 24h across all subscriptions combined. */
+export const MAX_DAILY_ALERTS_PER_USER = 10;
+
 export type Plan = "free" | "premium";
 
 export const PLAN_LIMITS: Record<
   string,
-  { maxAlerts: number; maxLeadMinutes: number; channels: string[]; ads: boolean; historyDays: number }
+  {
+    maxAlerts: number;
+    maxDailyDeliveries: number;
+    maxLeadMinutes: number;
+    channels: string[];
+    ads: boolean;
+    historyDays: number;
+  }
 > = {
   free: {
     maxAlerts: 10,
+    maxDailyDeliveries: MAX_DAILY_ALERTS_PER_USER,
     maxLeadMinutes: 60,
     channels: ["email", "push", "discord", "inapp"],
     ads: true,
@@ -14,6 +24,7 @@ export const PLAN_LIMITS: Record<
   },
   premium: {
     maxAlerts: 50,
+    maxDailyDeliveries: MAX_DAILY_ALERTS_PER_USER,
     maxLeadMinutes: 60,
     channels: ["email", "push", "discord", "inapp"],
     ads: false,

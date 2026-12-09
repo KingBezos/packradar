@@ -248,7 +248,7 @@ export async function processReferralForNewUser(
         keyword: "ONLINE_LOTTERIES",
         leadMinutes: 5,
         channels: ["email", "inapp"],
-        maxPerDay: 12,
+        maxPerDay: 4,
         active: true,
       });
     }

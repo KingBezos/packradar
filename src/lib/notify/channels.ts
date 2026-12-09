@@ -19,7 +19,45 @@ function absolute(url?: string | null) {
 
 const gEmail = globalThis as unknown as {
   __packradarEmailConfig?: { apiKey: string | null; from: string; replyTo: string };
+  __packradarEmailQueue?: Promise<unknown>;
+  __packradarLastEmailSentAt?: number;
+  __packradarQuotaPausedUntil?: number;
 };
+
+const RESEND_MIN_INTERVAL_MS = 700; // ~1.4 emails/sec, safely below Resend's 2 req/sec rate limit
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function isSyntheticOrBotEmail(email?: string | null): boolean {
+  if (!email) return true;
+  const lower = email.trim().toLowerCase();
+  return (
+    !lower.includes("@") ||
+    lower.endsWith("@packradar.com") ||
+    lower.endsWith("@packradar.local") ||
+    lower.endsWith("@example.com") ||
+    lower.endsWith(".invalid")
+  );
+}
+
+function enqueueResendSend<T>(task: () => Promise<T>): Promise<T> {
+  const prev = gEmail.__packradarEmailQueue ?? Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(async () => {
+      const last = gEmail.__packradarLastEmailSentAt ?? 0;
+      const elapsed = Date.now() - last;
+      if (elapsed < RESEND_MIN_INTERVAL_MS) {
+        await sleep(RESEND_MIN_INTERVAL_MS - elapsed);
+      }
+      gEmail.__packradarLastEmailSentAt = Date.now();
+      return task();
+    });
+  gEmail.__packradarEmailQueue = next;
+  return next;
+}
 
 export const DEFAULT_EMAIL_FROM = "PackRadar <drops@alerts.jpegtown.com>";
 export const DEFAULT_EMAIL_REPLY_TO = "drops@alerts.jpegtown.com";
@@ -56,6 +94,7 @@ export function setRuntimeEmailConfig(
   if (apiKey) process.env.RESEND_API_KEY = apiKey.trim();
   process.env.EMAIL_FROM = normalizedFrom;
   process.env.EMAIL_REPLY_TO = normalizedReplyTo;
+  gEmail.__packradarQuotaPausedUntil = 0;
   gEmail.__packradarEmailConfig = {
     apiKey: apiKey ? apiKey.trim() : process.env.RESEND_API_KEY || null,
     from: normalizedFrom,
@@ -132,10 +171,13 @@ export function isEmailProviderConfigured(): boolean {
 }
 
 export async function sendEmail(to: string, msg: Message): Promise<"sent" | "logged"> {
+  if (isSyntheticOrBotEmail(to)) {
+    return "logged";
+  }
   const { apiKey: key, from, replyTo } = await getResendConfigWithDbFallback();
   const targetUrl = absolute(msg.url);
   const alertsUrl = `${SITE_URL()}/alerts`;
-  const text = `${msg.title}\n\n${msg.body}\n\nView details on PackRadar:\n${targetUrl}\n\n---\nYou received this notification because you subscribed to PackRadar alerts.\nManage your alert preferences: ${alertsUrl}`;
+  const text = `${msg.title}\n\n${msg.body}\n\nView details on PackRadar:\n${targetUrl}\n\n---\nYou received this notification because you subscribed to PackRadar alerts (max 10 email reminders/day across all categories).\nManage your alert preferences: ${alertsUrl}`;
   const html = `<!DOCTYPE html>
 <html>
 <body style="margin:0;padding:24px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a">
@@ -149,29 +191,47 @@ export async function sendEmail(to: string, msg: Message): Promise<"sent" | "log
       <a href="${targetUrl}" style="display:inline-block;background-color:#0f172a;color:#ffffff;padding:11px 18px;border-radius:8px;font-weight:600;font-size:14px;text-decoration:none">View Release &amp; Drop Details</a>
     </div>
     <p style="font-size:12px;color:#64748b;margin-top:24px;border-top:1px solid #e2e8f0;padding-top:14px;line-height:1.5">
-      You are receiving this email because you enabled release and restock notifications on PackRadar.<br/>
+      You are receiving this email because you enabled release and restock notifications on PackRadar (capped at 10 reminders/day total).<br/>
       <a href="${alertsUrl}" style="color:#475569;text-decoration:underline">Manage or unsubscribe from alerts</a>
     </p>
   </div>
 </body>
 </html>`;
-  if (key) {
+  const pausedUntil = gEmail.__packradarQuotaPausedUntil ?? 0;
+  if (key && Date.now() >= pausedUntil) {
     try {
-      const { Resend } = await import("resend");
-      const resend = new Resend(key);
-      const r = await resend.emails.send({
-        from,
-        to,
-        replyTo,
-        subject: msg.title,
-        text,
-        html,
-        headers: {
-          "List-Unsubscribe": `<${alertsUrl}>`,
-        },
+      const sendResult = await enqueueResendSend(async () => {
+        const { Resend } = await import("resend");
+        const resend = new Resend(key);
+        const payload = {
+          from,
+          to,
+          replyTo,
+          subject: msg.title,
+          text,
+          html,
+          headers: {
+            "List-Unsubscribe": `<${alertsUrl}>`,
+          },
+        };
+        let r = await resend.emails.send(payload);
+        if (
+          r.error &&
+          /rate.?limit|too many requests|429/i.test(`${r.error.name ?? ""} ${r.error.message ?? ""}`)
+        ) {
+          await sleep(2000);
+          gEmail.__packradarLastEmailSentAt = Date.now();
+          r = await resend.emails.send(payload);
+        }
+        return r;
       });
-      if (!r.error) return "sent";
-      console.warn(`[email:resend-warn] ${r.error.message} — falling back to outbox log`);
+      if (!sendResult.error) return "sent";
+      const errMsg = `${sendResult.error.name ?? ""} ${sendResult.error.message ?? ""}`.trim();
+      if (/daily.*quota|monthly.*quota|quota.*exceeded/i.test(errMsg)) {
+        // Pause Resend calls for 30 minutes so background jobs don't hammer a maxed daily quota
+        gEmail.__packradarQuotaPausedUntil = Date.now() + 30 * 60_000;
+      }
+      console.warn(`[email:resend-warn] ${errMsg} — falling back to outbox log`);
     } catch (err) {
       console.warn(`[email:resend-error] ${(err as Error).message} — falling back to outbox log`);
     }

@@ -967,12 +967,23 @@ export async function scrubCommunityRetailDeals(
     ...BASELINE_UPCOMING_INTEL.filter((b) => !priorityIds.has(b.id)),
   ].slice(0, 12);
 
-  // Notify subscribers on the All Release News & Online Lotteries list for any newly discovered high-signal lottery/drop
+  // Notify subscribers ONLY for genuinely fresh (<90m old) high-signal lottery/drop items (max 2 per scan, deduped by item.id)
+  const prevRow = await db.select().from(settings).where(eq(settings.key, "retailUpcomingIntel"));
+  const prevIds = new Set(
+    (((prevRow[0]?.value as { items?: { id?: string }[] } | undefined)?.items) ?? [])
+      .map((x) => x.id)
+      .filter(Boolean),
+  );
+  let intelBroadcasts = 0;
   for (const item of discoveredIntel) {
-    if (item.confidence === "high") {
+    const spottedMs = item.spottedAt ? new Date(item.spottedAt).getTime() : 0;
+    const isFresh90m = spottedMs > 0 && Date.now() - spottedMs <= 90 * 60_000;
+    if (item.confidence === "high" && isFresh90m && !prevIds.has(item.id) && intelBroadcasts < 2) {
+      intelBroadcasts++;
       await notifyNews(db, {
         title: item.title,
         slug: item.url.startsWith("/") ? item.url : "/drops",
+        dedupeId: `intel-${item.id}`,
         category: "drop-report",
         summary: `${item.productName} (${item.retailer.toUpperCase()}) · ${item.expectedWindow}`,
       }).catch(() => {});

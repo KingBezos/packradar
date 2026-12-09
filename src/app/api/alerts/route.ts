@@ -5,7 +5,8 @@ import { requireUser } from "@/lib/session";
 import { getDb } from "@/db";
 import { alertSubscriptions, machines, notifications, products, user, zipCodes } from "@/db/schema";
 import { lookupZipCentroid } from "@/db/seed";
-import { effectivePlan, PLAN_LIMITS } from "@/lib/plans";
+import { effectivePlan, MAX_DAILY_ALERTS_PER_USER, PLAN_LIMITS } from "@/lib/plans";
+import { userAlertsSentLast24h } from "@/lib/notify/dispatch";
 import { getUserReferralSummary } from "@/lib/referrals";
 
 export const dynamic = "force-dynamic";
@@ -27,10 +28,19 @@ export const GET = route(async () => {
     .orderBy(desc(notifications.createdAt))
     .limit(30);
   const refSummary = await getUserReferralSummary(db, u.id, u.name);
+  const dailySent = await userAlertsSentLast24h(db, u.id);
   const plan = effectivePlan(u);
   const baseLimits = PLAN_LIMITS[plan];
   const limits = { ...baseLimits, maxAlerts: baseLimits.maxAlerts + refSummary.bonusAlertSlots };
-  return { subscriptions: subs, inbox, plan, limits, referral: refSummary };
+  return {
+    subscriptions: subs,
+    inbox,
+    plan,
+    limits,
+    dailySent,
+    maxDailyDeliveries: MAX_DAILY_ALERTS_PER_USER,
+    referral: refSummary,
+  };
 });
 
 const Create = z.object({
@@ -45,7 +55,7 @@ const Create = z.object({
   keyword: z.string().max(60).optional(),
   leadMinutes: z.number().int().min(1).max(60).default(5),
   channels: z.array(z.enum(["email", "push", "discord", "sms"])).min(1).default(["email", "push"]),
-  maxPerDay: z.number().int().min(1).max(48).default(6),
+  maxPerDay: z.number().int().min(1).max(10).default(4),
   windowStartMinute: z.number().int().min(0).max(1439).nullable().optional(),
   windowEndMinute: z.number().int().min(0).max(1439).nullable().optional(),
 });

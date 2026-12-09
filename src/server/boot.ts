@@ -82,10 +82,10 @@ async function doBoot() {
     { name: "hourly-qa-auditor", timezone: tz, noOverlap: true },
   );
 
-  // Run lightweight QA self-heal, baseline news writer, Discord outreach bot, and VoltScoutBot user worker shortly after startup
+  // Run lightweight QA self-heal, baseline news writer (silent on boot so cold restarts never re-email old RSS feeds), Discord outreach bot, and worker user bot shortly after startup
   setTimeout(() => {
     runAdapter("qa-auditor").catch(() => {});
-    runAdapter("news-feeds", { perSource: 4, ai: false }).catch(() => {});
+    runAdapter("news-feeds", { perSource: 4, ai: false, silent: true }).catch(() => {});
     runAdapter("discord-outreach").catch(() => {});
     runAdapter("worker-user-bot").catch(() => {});
   }, 2500);

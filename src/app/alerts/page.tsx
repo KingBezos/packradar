@@ -4,7 +4,8 @@ import { desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { alertSubscriptions, machines, notifications, products } from "@/db/schema";
 import { getCurrentUser } from "@/lib/session";
-import { effectivePlan, PLAN_LIMITS } from "@/lib/plans";
+import { effectivePlan, MAX_DAILY_ALERTS_PER_USER, PLAN_LIMITS } from "@/lib/plans";
+import { userAlertsSentLast24h } from "@/lib/notify/dispatch";
 import { getUserReferralSummary } from "@/lib/referrals";
 import { AlertsManager, type SubView } from "@/components/AccountClient";
 import { ReferralCard } from "@/components/ReferralCard";
@@ -32,6 +33,7 @@ export default async function AlertsPage() {
     .limit(25);
   const plan = effectivePlan(u);
   const refSummary = await getUserReferralSummary(db, u.id, u.name);
+  const dailySent = await userAlertsSentLast24h(db, u.id);
   const maxAlerts = PLAN_LIMITS[plan].maxAlerts + refSummary.bonusAlertSlots;
   const subs: SubView[] = rows.map(({ s, m, p }) => ({
     id: s.id,
@@ -57,7 +59,15 @@ export default async function AlertsPage() {
         <ReferralCard summary={refSummary} />
       </div>
       <div className="mt-6">
-        <AlertsManager subs={subs} plan={plan} maxAlerts={maxAlerts} maxLead={PLAN_LIMITS[plan].maxLeadMinutes} homeZip={u.homeZip} />
+        <AlertsManager
+          subs={subs}
+          plan={plan}
+          maxAlerts={maxAlerts}
+          maxLead={PLAN_LIMITS[plan].maxLeadMinutes}
+          homeZip={u.homeZip}
+          dailySent={dailySent}
+          maxDailyDeliveries={MAX_DAILY_ALERTS_PER_USER}
+        />
       </div>
       <h2 className="mb-3 mt-10 text-xl font-bold text-white">Recent notifications</h2>
       <div className="card divide-y divide-line">
